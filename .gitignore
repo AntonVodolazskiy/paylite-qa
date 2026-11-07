@@ -1,0 +1,17 @@
+# IDE
+.idea/
+.vscode/
+*.iml
+.DS_Store
+# Java
+target/
+# Python
+.venv/
+__pycache__/
+*.pyc
+sut/paylite.db
+.pytest_cache/
+# Node
+node_modules/
+playwright-report/
+test-results/

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PayLite</title>
+  <style>
+    :root { --ink:#1d2330; --muted:#5d6676; --line:#d9dde4; --accent:#2156d9; --ok:#1a7f45; --bad:#b3261e; --bg:#f6f7f9; }
+    * { box-sizing: border-box; }
+    body { margin:0; font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+    header { background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; display:flex; align-items:baseline; gap:12px; }
+    header h1 { margin:0; font-size:20px; }
+    header span { color:var(--muted); font-size:13px; }
+    main { max-width:880px; margin:24px auto; padding:0 16px; display:grid; gap:20px; }
+    section { background:#fff; border:1px solid var(--line); border-radius:10px; padding:20px; }
+    h2 { margin:0 0 12px; font-size:16px; }
+    label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+    input, select { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+    button { margin-top:16px; padding:10px 18px; border:0; border-radius:6px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+    button:disabled { opacity:.5; cursor:default; }
+    .balance { font-size:28px; font-weight:700; }
+    .row { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+    .message { margin-top:14px; padding:10px 12px; border-radius:6px; display:none; }
+    .message.ok { display:block; background:#e8f5ed; color:var(--ok); }
+    .message.bad { display:block; background:#fbeaea; color:var(--bad); }
+    table { width:100%; border-collapse:collapse; font-size:14px; }
+    th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-weight:600; font-size:12px; text-transform:uppercase; }
+    td.amount { text-align:right; font-variant-numeric: tabular-nums; }
+    .COMPLETED { color:var(--ok); } .REJECTED { color:var(--bad); }
+    @media (max-width:600px) { .row { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+<header><h1>PayLite</h1><span>demo payments, not a real bank</span></header>
+<main>
+  <section>
+    <div class="row">
+      <div>
+        <label for="account">Account</label>
+        <select id="account" data-testid="account-select"></select>
+      </div>
+      <div>
+        <label>Balance</label>
+        <div class="balance" id="balance" data-testid="balance">—</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>New payment</h2>
+    <form id="payment-form" data-testid="payment-form" novalidate>
+      <label for="toIban">Recipient IBAN</label>
+      <input id="toIban" data-testid="to-iban" placeholder="DE89 3704 0044 0532 0130 00" autocomplete="off">
+      <div class="row">
+        <div>
+          <label for="amount">Amount</label>
+          <input id="amount" data-testid="amount" placeholder="100.00" inputmode="decimal">
+        </div>
+        <div>
+          <label for="reference">Reference</label>
+          <input id="reference" data-testid="reference" placeholder="Invoice 42">
+        </div>
+      </div>
+      <button type="submit" id="send" data-testid="send-button">Send payment</button>
+    </form>
+    <div id="message" class="message" data-testid="message" role="status"></div>
+  </section>
+
+  <section>
+    <h2>Payments</h2>
+    <table data-testid="payments-table">
+      <thead><tr><th>#</th><th>Recipient</th><th>Reference</th><th>Status</th><th style="text-align:right">Amount</th></tr></thead>
+      <tbody id="payments"></tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+  const API_KEY = "paylite-secret";
+  const headers = { "X-API-Key": API_KEY, "Content-Type": "application/json" };
+  const $ = (id) => document.getElementById(id);
+  let accounts = [];
+
+  async function api(path, options = {}) {
+    const res = await fetch(path, { ...options, headers: { ...headers, ...(options.headers || {}) } });
+    const body = await res.json().catch(() => null);
+    return { status: res.status, body };
+  }
+
+  function currentAccount() {
+    return accounts.find(a => String(a.id) === $("account").value);
+  }
+
+  async function loadAccounts() {
+    const { body } = await api("/api/accounts");
+    accounts = body;
+    $("account").innerHTML = accounts
+      .map(a => `<option value="${a.id}">${a.owner} · ${a.iban} · ${a.currency}</option>`)
+      .join("");
+  }
+
+  async function refreshBalance() {
+    const { body } = await api(`/api/accounts/${$("account").value}`);
+    $("balance").textContent = `${body.balance} ${body.currency}`;
+  }
+
+  async function refreshPayments() {
+    const { body } = await api(`/api/payments?accountId=${$("account").value}`);
+    $("payments").innerHTML = body.map(p => `
+      <tr data-testid="payment-row" data-payment-id="${p.id}">
+        <td>${p.id}</td><td>${p.toIban}</td><td>${p.reference ?? ""}</td>
+        <td class="${p.status}" data-testid="payment-status">${p.status}</td>
+        <td class="amount">${p.amount} ${p.currency}</td>
+      </tr>`).join("");
+  }
+
+  function showMessage(text, kind) {
+    const m = $("message");
+    m.textContent = text;
+    m.className = `message ${kind}`;
+  }
+
+  $("account").addEventListener("change", async () => {
+    showMessage("", "");
+    await refreshBalance();
+    await refreshPayments();
+  });
+
+  $("payment-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    $("send").disabled = true;
+    const payload = {
+      fromAccountId: Number($("account").value),
+      toIban: $("toIban").value,
+      amount: $("amount").value.trim(),
+      currency: currentAccount().currency,
+    };
+    const reference = $("reference").value.trim();
+    if (reference) payload.reference = reference;
+
+    const { status, body } = await api("/api/payments", {
+      method: "POST",
+      headers: { "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify(payload),
+    });
+
+    if (status === 201 && body.status === "COMPLETED") {
+      showMessage(`Payment #${body.id} completed`, "ok");
+      $("payment-form").reset();
+      await refreshBalance();
+    } else if (status === 201) {
+      showMessage(`Payment #${body.id} rejected: insufficient funds`, "bad");
+      await refreshPayments();
+    } else {
+      showMessage(body?.message ?? `Error ${status}`, "bad");
+    }
+    $("send").disabled = false;
+  });
+
+  (async () => {
+    await loadAccounts();
+    await refreshBalance();
+    await refreshPayments();
+  })();
+</script>
+</body>
+</html>
