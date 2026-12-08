@@ -15,3 +15,4 @@ sut/paylite.db
 node_modules/
 playwright-report/
 test-results/
+typescript/playground/
