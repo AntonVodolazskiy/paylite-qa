@@ -10,7 +10,7 @@
  *   5. CHECKSUM_FAILED (ISO 7064 MOD 97-10)
  */
 
-export type IbanErrorReason =
+export type IbanError =
   | 'EMPTY'
   | 'INVALID_CHARACTERS'
   | 'UNSUPPORTED_COUNTRY'
@@ -20,10 +20,11 @@ export type IbanErrorReason =
 /**
  * Discriminated union: `valid` tells TypeScript which shape it is dealing with.
  * After `if (result.valid)`, `result.iban` is a `string`; otherwise it is `null`.
+ * The HTTP API calls the `error` field `reason`.
  */
 export type IbanResult =
-  | { valid: true; iban: string; country: string; reason: null }
-  | { valid: false; iban: null; country: null; reason: IbanErrorReason };
+  | { valid: true; iban: string; country: string; error: null }
+  | { valid: false; iban: null; country: null; error: IbanError };
 
 /** Supported countries and their exact IBAN lengths. */
 export const IBAN_LENGTHS: ReadonlyMap<string, number> = new Map([
@@ -73,11 +74,11 @@ export function validateIban(raw: string | null | undefined): IbanResult {
     return invalid('CHECKSUM_FAILED');
   }
 
-  return { valid: true, iban, country, reason: null };
+  return { valid: true, iban, country, error: null };
 }
 
-function invalid(reason: IbanErrorReason): IbanResult {
-  return { valid: false, iban: null, country: null, reason };
+function invalid(error: IbanError): IbanResult {
+  return { valid: false, iban: null, country: null, error };
 }
 
 function hasValidChecksum(iban: string): boolean {
@@ -86,28 +87,39 @@ function hasValidChecksum(iban: string): boolean {
   if (!/^\d{2}$/.test(iban.slice(2, 4))) {
     return false;
   }
-  return mod97(iban) === 1;
+  // Rearranging: move the first four characters (country + check digits) to
+  // the end. A valid IBAN then leaves remainder 1 when divided by 97.
+  const rearranged = iban.slice(4) + iban.slice(0, 4);
+  return mod97(rearranged) === 1;
 }
 
 /**
- * Remainder of the rearranged IBAN divided by 97 (ISO 7064 MOD 97-10).
+ * ISO 7064 MOD 97-10, method 1: remainder of `text` divided by 97, where every
+ * letter counts as a number, A=10 ... Z=35 (so it takes two decimal digits).
  *
- * Rearranging: move the first four characters (country + check digits) to the
- * end. Converting: every letter becomes a number, A=10 ... Z=35. The result is
- * one very long integer, up to ~60 digits, which does not fit into a JS number.
- *
- * The trick: (N * 10 + d) mod 97 == ((N mod 97) * 10 + d) mod 97, so instead of
- * building the whole number we read it left to right and keep only the
+ * The whole text is one very long integer, up to ~60 digits, which does not fit
+ * into a JS number. The trick: (N * 10 + d) mod 97 == ((N mod 97) * 10 + d) mod 97,
+ * so instead of building the number we read it left to right and keep only the
  * running remainder, which never exceeds 96.
+ *
+ * Exported so it can be tested on its own, next to `mod97BigInt`.
  */
-function mod97(iban: string): number {
-  const rearranged = iban.slice(4) + iban.slice(0, 4);
-
+export function mod97(text: string): number {
   let remainder = 0;
-  for (const char of rearranged) {
+  for (const char of text) {
     const value = parseInt(char, 36); // '0'-'9' -> 0-9, 'A'-'Z' -> 10-35
     const shift = value < 10 ? 10 : 100; // a letter takes two decimal digits
     remainder = (remainder * shift + value) % 97;
   }
   return remainder;
+}
+
+/**
+ * ISO 7064 MOD 97-10, method 2: build the whole number as a string of digits
+ * and let BigInt do the division. Slower, but simple and independent of
+ * `mod97`, so the two can check each other.
+ */
+export function mod97BigInt(text: string): number {
+  const digits = [...text].map((char) => parseInt(char, 36)).join('');
+  return Number(BigInt(digits) % 97n);
 }
